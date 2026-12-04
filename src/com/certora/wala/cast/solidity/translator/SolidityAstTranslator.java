@@ -494,6 +494,8 @@ public class SolidityAstTranslator extends AstTranslator {
 	 * and the right-hand side in the opposite order to {@code visitAssignNodes}, and has
 	 * already translated the right-hand side. Each variable gets its own component, read from
 	 * the tuple after the whole right-hand side is evaluated, so {@code (x, y) = (y, x)} swaps.
+	 * A target can be a local variable, a struct member or state variable, or an array or
+	 * mapping element; each is written like the same target in a plain assignment.
 	 */
 	@Override
 	protected boolean doVisitAssignNodes(CAstNode n, WalkContext context, CAstNode assign, CAstNode rhs,
@@ -502,12 +504,29 @@ public class SolidityAstTranslator extends AstTranslator {
 			SolidityTupleType t = (SolidityTupleType) n.getChild(0).getValue();
 			int rval = context.getValue(rhs);
 			for(int i = 1; i < n.getChildCount(); i++) {
-				if (n.getChild(i).getKind() == CAstNode.VAR) {
+				CAstNode target = n.getChild(i);
+				int kind = target.getKind();
+				if (kind == CAstNode.VAR || kind == CAstNode.OBJECT_REF || kind == CAstNode.ARRAY_REF) {
 					TypeReference eltType = SolidityCAstType.getIRType(t.getElement(i-1));
 					int component = context.currentScope().allocateTempValue();
 					context.cfg().addInstruction(insts.GetInstruction(context.cfg().getCurrentInstruction(), component, rval,
 							FieldReference.findOrCreate(SolidityTypes.tuple, Atom.findOrCreateUnicodeAtom(""+(i-1)), eltType)));
-					doLocalWrite(context, (String)n.getChild(i).getChild(0).getValue(), eltType, component);
+					if (kind == CAstNode.VAR) {
+						doLocalWrite(context, (String)target.getChild(0).getValue(), eltType, component);
+					} else if (kind == CAstNode.OBJECT_REF) {
+						// a struct member or a state variable: (s.a, total) = f()
+						visitor.visit(target.getChild(0), context, visitor);
+						doFieldWrite(context, context.getValue(target.getChild(0)), target.getChild(1), target, rhs, component);
+					} else {
+						// an array or mapping element: (a[i], m[k]) = f()
+						visitor.visit(target.getChild(0), context, visitor);
+						int[] dims = new int[target.getChildCount() - 2];
+						for(int j = 0; j < dims.length; j++) {
+							visitor.visit(target.getChild(j+2), context, visitor);
+							dims[j] = context.getValue(target.getChild(j+2));
+						}
+						doArrayWrite(context, context.getValue(target.getChild(0)), target, rhs, dims, component);
+					}
 				}
 			}
 			

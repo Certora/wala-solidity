@@ -1158,7 +1158,34 @@ public class JSONToCAst {
 					visit(o.getJSONObject("expression"), context);
 				}
 				CAstNode[] args = Streams.concat(Streams.stream(Optional.of(ast.makeNode(CAstNode.EMPTY))), Streams.stream(o.getJSONArray("arguments").iterator()).map(v -> (JSONObject)v).map(v -> visit(v, context))).toArray(i -> new CAstNode[i]);
-				return record(ast.makeNode(CAstNode.CALL, fun, args), getLocation(o.getString("src")), getType(o, context), context);
+				CAstNode call = record(ast.makeNode(CAstNode.CALL, fun, args), getLocation(o.getString("src")), getType(o, context), context);
+				List<CAstNode> options = callOptions(o.getJSONObject("expression"), context);
+				if (options.isEmpty()) {
+					return call;
+				}
+				options.add(call);
+				return record(ast.makeNode(CAstNode.BLOCK_EXPR, options), getLocation(o.getString("src")), getType(o, context), context);
+			}
+
+			/**
+			 * The values written in a call's options, as in {@code x.call{value: v, gas: g}("")},
+			 * to be evaluated before the call. The call itself keeps its callee and arguments, so
+			 * its arity is unchanged. Without this, an expression written only in
+			 * {@code {value: ...}} is never translated and gets no direction.
+			 */
+			private List<CAstNode> callOptions(JSONObject callee, SolidityWalkContext context) {
+				List<CAstNode> values = new ArrayList<>();
+				while ("FunctionCallOptions".equals(callee.optString("nodeType"))) {
+					JSONArray options = callee.optJSONArray("options");
+					for (int i = 0; options != null && i < options.length(); i++) {
+						CAstNode value = visit(options.getJSONObject(i), context);
+						if (value != null) {
+							values.add(value);
+						}
+					}
+					callee = callee.getJSONObject("expression");
+				}
+				return values;
 			}
 
 			/**
